@@ -225,6 +225,15 @@ function initMobileControls() {
     touchInput.fire = false;
     touchInput.hyper = false;
 
+    // If title or game-over is visible, the first touch should start the game
+    // (the 'click' listener is unreliable on mobile when we use preventDefault on touch events)
+    const titleEl = document.getElementById('title');
+    const titleVisible = titleEl && titleEl.style.display !== 'none';
+    if (titleVisible || gameOver) {
+      startGame();
+      return;
+    }
+
     for (let i = 0; i < e.touches.length; i++) {
       const t = e.touches[i];
       // screen coords relative to canvas element
@@ -234,9 +243,20 @@ function initMobileControls() {
       const vw = canvas.width;
       const vh = canvas.height;
 
+      // Bottom inset so the controls don't hide behind the browser navigation bar / home indicator
+      const bottomInset = Math.max(40, Math.floor(vh * 0.065));
+      const effectiveBottom = vh - bottomInset;
+
+      // Thrust row (above the 4 buttons)
+      const thrustH = Math.max(52, vh * 0.11);
+      const thrustY = effectiveBottom - 88 - thrustH;   // 88 ≈ height of the arrow row below + small gap
+      if (y > thrustY && y < thrustY + thrustH && x > vw * 0.08 && x < vw * 0.92) {
+        touchInput.thrust = true;
+      }
+
       // 4 bottom buttons (left to right) — identical layout to drawing
       const btnH = Math.max(78, vh * 0.18);
-      const btnY = vh - btnH - 8;
+      const btnY = effectiveBottom - btnH - 6;
       const totalPad = 32;
       const gap = 10;
       const btnW = (vw - totalPad - 3 * gap) / 4;
@@ -300,9 +320,8 @@ function updateInstructionsForMobile() {
   if (isMobile) {
     if (titleEl) {
       titleEl.innerHTML =
-        'Bottom row (left to right):<br>' +
-        '◀ — Rotate left &nbsp;&nbsp; ▶ — Rotate right<br>' +
-        '⚡ — Hyperspace &nbsp;&nbsp; Red circle — Fire<br><br>' +
+        'THRUST (button above the arrows)<br>' +
+        'Bottom row: ◀ ▶  ⚡  Red circle (Fire)<br><br>' +
         'TAP TO START';
     }
     if (goEl) {
@@ -1177,10 +1196,31 @@ function drawMobileControls() {
 
   ctx2.save();
 
+  // Bottom inset so controls are not hidden behind browser navigation bar / home indicator
+  const bottomInset = Math.max(40, Math.floor(vh * 0.065));
+  const effectiveBottom = vh - bottomInset;
+
+  // THRUST row (wide button above the 4 action buttons)
+  const thrustH = Math.max(52, vh * 0.11);
+  const thrustY = effectiveBottom - 88 - thrustH;   // 88 ≈ height of button row + gap
+  ctx2.strokeStyle = 'rgba(180,220,255,0.75)';
+  ctx2.fillStyle = 'rgba(70,130,200,0.28)';
+  ctx2.lineWidth = 2.5;
+  ctx2.beginPath();
+  ctx2.roundRect(vw * 0.08, thrustY, vw * 0.84, thrustH, 16);
+  ctx2.fill();
+  ctx2.stroke();
+
+  ctx2.fillStyle = 'rgba(220,240,255,0.95)';
+  ctx2.font = '700 20px "Courier New"';
+  ctx2.textAlign = 'center';
+  ctx2.fillText('▲  THRUST', vw / 2, thrustY + thrustH / 2 + 7);
+
+  // 4 bottom buttons row
   const btnH = Math.max(78, vh * 0.18);
-  const btnY = vh - btnH - 8;
+  const btnY = effectiveBottom - btnH - 6;
   const totalW = vw - 32;
-  const btnW = (totalW - 3 * 10) / 4;   // 4 buttons + 3 small gaps
+  const btnW = (totalW - 3 * 10) / 4;
   const gap = 10;
   let x = 16;
 
@@ -1212,7 +1252,7 @@ function drawMobileControls() {
   btn(x, btnY, btnW, btnH, '⚡');
   x += btnW + gap;
 
-  // 4. FIRE — big red circle (make it stand out)
+  // 4. FIRE — big red circle
   const fireCX = x + btnW / 2;
   const fireCY = btnY + btnH / 2;
   const fireR = Math.min(btnH * 0.46, btnW * 0.46);
@@ -1225,13 +1265,12 @@ function drawMobileControls() {
   ctx2.fill();
   ctx2.stroke();
 
-  // Small FIRE label under the circle
   ctx2.fillStyle = 'rgba(255,255,255,0.95)';
   ctx2.font = '700 13px "Courier New"';
   ctx2.textAlign = 'center';
   ctx2.fillText('FIRE', fireCX, btnY + btnH - 9);
 
-  // Small top-center PAUSE tap hint (very subtle)
+  // Small top-center PAUSE hint
   ctx2.fillStyle = 'rgba(255,255,255,0.22)';
   ctx2.font = '600 11px "Courier New"';
   ctx2.textAlign = 'center';
