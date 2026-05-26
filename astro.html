@@ -234,29 +234,36 @@ function initMobileControls() {
       const vw = canvas.width;
       const vh = canvas.height;
 
-      // LEFT ZONE — rotate left (first ~20%)
-      if (x < vw * 0.20) touchInput.left = true;
+      // LEFT EDGE — rotate left (full height strip on left side)
+      if (x < vw * 0.18) {
+        touchInput.left = true;
+      }
 
-      // RIGHT ZONE — rotate right (last ~20%)
-      if (x > vw * 0.80) touchInput.right = true;
+      // RIGHT EDGE — rotate right (upper portion only, to leave clean space for fire button)
+      // Stop well before the bottom-right so the red fire circle is exclusive
+      if (x > vw * 0.82 && y < vh * 0.74) {
+        touchInput.right = true;
+      }
 
-      // BOTTOM STRIP — thrust (lower ~18% height, middle 60%)
-      if (y > vh * 0.82 && x > vw * 0.20 && x < vw * 0.80) touchInput.thrust = true;
+      // BOTTOM CENTER STRIP — thrust (lower part, between the side zones)
+      if (y > vh * 0.82 && x > vw * 0.18 && x < vw * 0.82) {
+        touchInput.thrust = true;
+      }
 
-      // LARGE FIRE BUTTON — bottom-right quarter circle-ish
-      const fireCX = vw * 0.88;
-      const fireCY = vh * 0.86;
-      const fireR = Math.min(vw, vh) * 0.11;
-      if (Math.hypot(x - fireCX, y - fireCY) < fireR * 1.35) {
+      // RED CIRCLE (bottom-right) — fire (distinct, high priority hit area)
+      const fireCX = vw * 0.90;
+      const fireCY = vh * 0.88;
+      const fireR = Math.min(vw, vh) * 0.13;
+      if (Math.hypot(x - fireCX, y - fireCY) < fireR * 1.25) {
         touchInput.fire = true;
       }
 
-      // HYPERSPACE — small top-right pill
+      // "HYPER" PILL (top-right)
       if (x > vw * 0.86 && y < vh * 0.16) {
         touchInput.hyper = true;
       }
 
-      // Top-center strip as pause toggle (nice for mobile)
+      // Top center "PAUSE" tap area
       if (x > vw * 0.38 && x < vw * 0.62 && y < vh * 0.09) {
         if (!paused && !gameOver) {
           paused = true;
@@ -293,13 +300,16 @@ function updateInstructionsForMobile() {
   if (isMobile) {
     if (titleEl) {
       titleEl.innerHTML =
-        'TAP LEFT/RIGHT EDGES TO ROTATE<br>' +
-        'BOTTOM STRIP TO THRUST<br>' +
-        'RED CIRCLE = FIRE  •  "HYPER" = JUMP<br><br>' +
-        'TAP SCREEN TO START';
+        'Left edge — Rotate left<br>' +
+        'Right edge — Rotate right<br>' +
+        'Bottom center strip — Thrust<br>' +
+        'Red circle (bottom-right) — Fire<br>' +
+        '"HYPER" pill (top-right) — Hyperspace<br>' +
+        'Top center "PAUSE" — Pause<br><br>' +
+        'TAP TO START';
     }
     if (goEl) {
-      goEl.textContent = 'TAP SCREEN TO PLAY AGAIN';
+      goEl.textContent = 'TAP TO PLAY AGAIN';
     }
   } else {
     if (titleEl) {
@@ -1155,9 +1165,8 @@ function draw() {
   ctx.restore();
 
   // On-screen mobile controls (drawn in native screen pixels — big and crisp)
-  // Only draw the big touch zones while actively playing (not on title or game-over screens)
-  const titleVisible = document.getElementById('title').style.display !== 'none';
-  if (isMobile && !titleVisible && !gameOver) {
+  // Always show on mobile so the title-screen instructions make sense
+  if (isMobile) {
     drawMobileControls();
   }
 }
@@ -1185,53 +1194,64 @@ function drawMobileControls() {
     }
   }
 
-  // LEFT ROTATE ZONE
   ctx2.save();
-  zone(0, 0, vw * 0.18, vh, '◀', 0.12);
 
-  // RIGHT ROTATE ZONE
-  zone(vw * 0.82, 0, vw * 0.18, vh, '▶', 0.12);
+  // LEFT EDGE — rotate left (full height)
+  zone(0, 0, vw * 0.17, vh, '◀', 0.13);
 
-  // THRUST STRIP (bottom center)
-  const thrustH = Math.max(72, vh * 0.17);
-  zone(vw * 0.20, vh - thrustH - 4, vw * 0.58, thrustH, '▲ THRUST', 0.14);
+  // RIGHT EDGE — rotate right (upper portion only, stops well above fire button)
+  // This prevents the "right bottom turns + fires" conflict
+  const rightH = vh * 0.70;
+  zone(vw * 0.83, 0, vw * 0.17, rightH, '▶', 0.13);
 
-  // LARGE FIRE BUTTON (bottom right)
-  const fireR = Math.min(vw, vh) * 0.115;
-  const fireX = vw * 0.88;
-  const fireY = vh * 0.86;
-  ctx2.strokeStyle = 'rgba(255,255,255,0.55)';
-  ctx2.fillStyle = 'rgba(255,80,80,0.22)';
-  ctx2.lineWidth = 3.5;
+  // BOTTOM CENTER STRIP — thrust
+  const thrustH = Math.max(68, vh * 0.16);
+  zone(vw * 0.17, vh - thrustH - 3, vw * 0.66, thrustH, '▲ THRUST', 0.15);
+
+  // RED CIRCLE (bottom-right) — FIRE (prominent, exclusive area)
+  const fireR = Math.min(vw, vh) * 0.135;
+  const fireX = vw * 0.905;
+  const fireY = vh * 0.895;
+  ctx2.strokeStyle = 'rgba(255,230,230,0.95)';
+  ctx2.fillStyle = 'rgba(220,40,40,0.45)';
+  ctx2.lineWidth = 4.5;
   ctx2.beginPath();
   ctx2.arc(fireX, fireY, fireR, 0, Math.PI * 2);
   ctx2.fill();
   ctx2.stroke();
-  ctx2.fillStyle = 'rgba(255,255,255,0.85)';
-  ctx2.font = '700 15px "Courier New"';
+  ctx2.fillStyle = '#fff';
+  ctx2.font = '800 16px "Courier New"';
   ctx2.textAlign = 'center';
-  ctx2.fillText('FIRE', fireX, fireY + 5);
+  ctx2.fillText('FIRE', fireX, fireY + 6);
 
-  // HYPERSPACE (small top-right pill)
-  const hypW = Math.min(110, vw * 0.22);
-  const hypH = 42;
-  ctx2.strokeStyle = 'rgba(140,220,255,0.6)';
-  ctx2.fillStyle = 'rgba(100,200,255,0.15)';
+  // "HYPER" PILL (top-right)
+  const hypW = Math.min(105, vw * 0.20);
+  const hypH = 38;
+  ctx2.strokeStyle = 'rgba(140,220,255,0.7)';
+  ctx2.fillStyle = 'rgba(90,190,255,0.18)';
   ctx2.lineWidth = 2;
   ctx2.beginPath();
-  ctx2.roundRect(vw - hypW - 14, 14, hypW, hypH, 999);
+  ctx2.roundRect(vw - hypW - 12, 12, hypW, hypH, 999);
   ctx2.fill();
   ctx2.stroke();
-  ctx2.fillStyle = 'rgba(200,235,255,0.9)';
-  ctx2.font = '600 13px "Courier New"';
+  ctx2.fillStyle = 'rgba(200,235,255,0.95)';
+  ctx2.font = '700 13px "Courier New"';
   ctx2.textAlign = 'center';
-  ctx2.fillText('HYPER', vw - hypW / 2 - 14, 14 + hypH / 2 + 4);
+  ctx2.fillText('HYPER', vw - hypW / 2 - 12, 12 + hypH / 2 + 4);
 
-  // Subtle "PAUSE" target at very top center
-  ctx2.fillStyle = 'rgba(255,255,255,0.25)';
-  ctx2.font = '11px "Courier New"';
+  // Top center "PAUSE" indicator (subtle but tappable bar)
+  const pauseW = Math.min(90, vw * 0.22);
+  ctx2.strokeStyle = 'rgba(255,255,255,0.35)';
+  ctx2.fillStyle = 'rgba(255,255,255,0.08)';
+  ctx2.lineWidth = 1.5;
+  ctx2.beginPath();
+  ctx2.roundRect(vw / 2 - pauseW / 2, 6, pauseW, 22, 999);
+  ctx2.fill();
+  ctx2.stroke();
+  ctx2.fillStyle = 'rgba(255,255,255,0.55)';
+  ctx2.font = '600 11px "Courier New"';
   ctx2.textAlign = 'center';
-  ctx2.fillText('PAUSE', vw / 2, 18);
+  ctx2.fillText('PAUSE', vw / 2, 21);
 
   ctx2.restore();
 }
