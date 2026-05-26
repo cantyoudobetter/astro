@@ -1,0 +1,1349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>ASTEROIDS</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; height: 100%; width: 100%;
+    background: #000; color: #fff; overflow: hidden;
+    font-family: "Courier New", "Lucida Console", monospace;
+    touch-action: none;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  canvas {
+    display: block;
+    position: absolute;
+    left: 0; top: 0;
+    image-rendering: crisp-edges;
+    box-shadow: none;
+    touch-action: none;
+  }
+  /* On desktop we still center a fixed-size canvas */
+  @media (min-width: 820px) and (min-height: 620px) {
+    canvas {
+      left: 50%; top: 50%;
+      transform: translate(-50%, -50%);
+      box-shadow: 0 0 40px rgba(255,255,255,0.15);
+    }
+  }
+
+  /* Mobile: scale down the big title overlay so it fits and is readable */
+  @media (max-width: 820px), (max-height: 620px) {
+    .overlay .title { font-size: 42px; letter-spacing: 6px; }
+    .overlay .subtitle { font-size: 14px; letter-spacing: 3px; }
+    .overlay .instructions { font-size: 13px; margin-top: 18px; line-height: 1.45; }
+  }
+  .overlay {
+    position: absolute;
+    left: 50%; top: 50%;
+    transform: translate(-50%, -50%);
+    text-align: center;
+    pointer-events: none;
+    z-index: 10;
+  }
+  .title {
+    font-size: 72px;
+    letter-spacing: 12px;
+    text-shadow: 0 0 10px #fff, 0 0 20px #fff;
+    margin-bottom: 8px;
+  }
+  .subtitle {
+    font-size: 18px;
+    letter-spacing: 4px;
+    opacity: 0.85;
+  }
+  .instructions {
+    margin-top: 40px;
+    font-size: 14px;
+    line-height: 1.6;
+    opacity: 0.75;
+  }
+  .score-hud {
+    position: absolute;
+    top: 20px; left: 30px;
+    font-size: 20px;
+    letter-spacing: 2px;
+    z-index: 20;
+    text-shadow: 0 0 6px #fff;
+  }
+  .lives-hud {
+    position: absolute;
+    top: 20px; right: 30px;
+    font-size: 18px;
+    z-index: 20;
+  }
+  .paused {
+    position: absolute;
+    left: 50%; top: 50%;
+    transform: translate(-50%, -50%);
+    font-size: 36px;
+    letter-spacing: 8px;
+    z-index: 30;
+    text-shadow: 0 0 12px #fff;
+  }
+</style>
+</head>
+<body>
+
+<canvas id="game" width="800" height="600"></canvas>
+
+<div id="title" class="overlay">
+  <div class="title">ASTEROIDS</div>
+  <div class="subtitle">1979 ATARI ARCADE</div>
+  <div class="instructions">
+    ← → or A D &nbsp;&nbsp; ROTATE<br>
+    ↑ or W &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; THRUST<br>
+    SPACE &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; FIRE<br>
+    H &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; HYPERSPACE<br><br>
+    PRESS SPACE TO START
+  </div>
+</div>
+
+<div id="gameover" class="overlay" style="display:none">
+  <div class="title" style="font-size:48px">GAME OVER</div>
+  <div id="final" style="font-size:22px;margin:12px 0 30px"></div>
+  <div class="subtitle">HIGH SCORE: <span id="highscore">000000</span></div>
+  <div class="instructions" style="margin-top:30px">PRESS SPACE TO PLAY AGAIN</div>
+</div>
+
+<div id="paused" class="paused" style="display:none">PAUSED</div>
+
+<div id="scorehud" class="score-hud">000000</div>
+<div id="liveshud" class="lives-hud"></div>
+
+<script>
+// ==================== ASTEROIDS 1979 FAITHFUL RECREATION ====================
+// Single self-contained HTML file. Classic vector look + authentic physics + sounds.
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d', { alpha: true });
+
+const W = 800;   // logical game width (classic)
+const H = 600;   // logical game height
+const CENTER_X = W / 2;
+const CENTER_Y = H / 2;
+
+// ==================== MOBILE / VIEW TRANSFORM ====================
+let isMobile = false;
+let viewScale = 1;
+let viewOffsetX = 0;
+let viewOffsetY = 0;
+
+function detectMobile() {
+  return (('ontouchstart' in window) || (navigator.maxTouchPoints > 0) ||
+          (window.innerWidth < 820 || window.innerHeight < 620));
+}
+
+function resizeCanvas() {
+  isMobile = detectMobile();
+
+  if (isMobile) {
+    // Full viewport on mobile (use full screen real estate)
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.floor(window.innerWidth * dpr);
+    canvas.height = Math.floor(window.innerHeight * dpr);
+    canvas.style.width = '100vw';
+    canvas.style.height = '100vh';
+    canvas.style.left = '0';
+    canvas.style.top = '0';
+    canvas.style.transform = 'none';
+    canvas.style.boxShadow = 'none';
+
+    // Fit the logical 800x600 game world while preserving aspect
+    const sx = canvas.width / W;
+    const sy = canvas.height / H;
+    viewScale = Math.min(sx, sy);
+    viewOffsetX = Math.floor((canvas.width - W * viewScale) / 2);
+    viewOffsetY = Math.floor((canvas.height - H * viewScale) / 2);
+  } else {
+    // Desktop: fixed classic size, centered
+    canvas.width = W;
+    canvas.height = H;
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+    canvas.style.left = '50%';
+    canvas.style.top = '50%';
+    canvas.style.transform = 'translate(-50%, -50%)';
+    canvas.style.boxShadow = '0 0 40px rgba(255,255,255,0.15)';
+    viewScale = 1;
+    viewOffsetX = 0;
+    viewOffsetY = 0;
+  }
+
+  // Keep instruction text and touch handlers in sync when size/orientation changes
+  updateInstructionsForMobile();
+  if (isMobile && !mobileListenersAttached) initMobileControls();
+}
+
+window.addEventListener('resize', () => {
+  resizeCanvas();
+  draw(); // always repaint after resize (mobile zones, scaled world, etc.)
+});
+window.addEventListener('orientationchange', () => {
+  setTimeout(() => { resizeCanvas(); draw(); }, 120);
+});
+
+// Touch input state (works alongside keyboard)
+let touchInput = {
+  left: false,      // rotate left zone
+  right: false,     // rotate right zone
+  thrust: false,    // thrust zone
+  fire: false,      // fire button (edge trigger + repeat)
+  hyper: false,     // hyperspace (tap only)
+  _fireCooldown: 0
+};
+
+let mobileListenersAttached = false; // prevent stacking listeners on repeated resize calls
+
+// Helper: map screen pixels → logical game coords (for future use if needed)
+function screenToLogical(sx, sy) {
+  const lx = (sx - viewOffsetX) / viewScale;
+  const ly = (sy - viewOffsetY) / viewScale;
+  return { x: lx, y: ly };
+}
+
+function initMobileControls() {
+  if (!isMobile) return;
+
+  // Prevent all the usual mobile annoyances
+  document.body.style.overscrollBehavior = 'none';
+
+  function handleTouch(e) {
+    e.preventDefault();
+    resumeAudio(); // unlock sound on first touch
+
+    const rect = canvas.getBoundingClientRect();
+    const dpr = canvas.width / rect.width;
+
+    // Reset this frame
+    touchInput.left = false;
+    touchInput.right = false;
+    touchInput.thrust = false;
+    touchInput.fire = false;
+    touchInput.hyper = false;
+
+    for (let i = 0; i < e.touches.length; i++) {
+      const t = e.touches[i];
+      // screen coords relative to canvas element
+      let x = (t.clientX - rect.left) * dpr;
+      let y = (t.clientY - rect.top) * dpr;
+
+      const vw = canvas.width;
+      const vh = canvas.height;
+
+      // LEFT ZONE — rotate left (first ~20%)
+      if (x < vw * 0.20) touchInput.left = true;
+
+      // RIGHT ZONE — rotate right (last ~20%)
+      if (x > vw * 0.80) touchInput.right = true;
+
+      // BOTTOM STRIP — thrust (lower ~18% height, middle 60%)
+      if (y > vh * 0.82 && x > vw * 0.20 && x < vw * 0.80) touchInput.thrust = true;
+
+      // LARGE FIRE BUTTON — bottom-right quarter circle-ish
+      const fireCX = vw * 0.88;
+      const fireCY = vh * 0.86;
+      const fireR = Math.min(vw, vh) * 0.11;
+      if (Math.hypot(x - fireCX, y - fireCY) < fireR * 1.35) {
+        touchInput.fire = true;
+      }
+
+      // HYPERSPACE — small top-right pill
+      if (x > vw * 0.86 && y < vh * 0.16) {
+        touchInput.hyper = true;
+      }
+
+      // Top-center strip as pause toggle (nice for mobile)
+      if (x > vw * 0.38 && x < vw * 0.62 && y < vh * 0.09) {
+        if (!paused && !gameOver) {
+          paused = true;
+        } else if (paused) {
+          paused = false;
+        }
+      }
+    }
+  }
+
+  canvas.addEventListener('touchstart', handleTouch, { passive: false });
+  canvas.addEventListener('touchmove', handleTouch, { passive: false });
+  canvas.addEventListener('touchend', (e) => {
+    e.preventDefault();
+    // release all when no fingers left on relevant zones
+    if (e.touches.length === 0) {
+      touchInput.left = false;
+      touchInput.right = false;
+      touchInput.thrust = false;
+      touchInput.fire = false;
+      // hyper is edge-triggered, will be cleared in update
+    }
+  }, { passive: false });
+  canvas.addEventListener('touchcancel', () => {
+    touchInput.left = touchInput.right = touchInput.thrust = touchInput.fire = false;
+  });
+}
+
+// Update title + gameover instruction text for mobile vs desktop
+function updateInstructionsForMobile() {
+  const titleEl = document.querySelector('#title .instructions');
+  const goEl = document.querySelector('#gameover .instructions');
+
+  if (isMobile) {
+    if (titleEl) {
+      titleEl.innerHTML =
+        'TAP LEFT/RIGHT EDGES TO ROTATE<br>' +
+        'BOTTOM STRIP TO THRUST<br>' +
+        'RED CIRCLE = FIRE  •  "HYPER" = JUMP<br><br>' +
+        'TAP SCREEN TO START';
+    }
+    if (goEl) {
+      goEl.textContent = 'TAP SCREEN TO PLAY AGAIN';
+    }
+  } else {
+    if (titleEl) {
+      titleEl.innerHTML =
+        '← → or A D &nbsp;&nbsp; ROTATE<br>' +
+        '↑ or W &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; THRUST<br>' +
+        'SPACE &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; FIRE<br>' +
+        'H &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; HYPERSPACE<br><br>' +
+        'PRESS SPACE TO START';
+    }
+    if (goEl) {
+      goEl.textContent = 'PRESS SPACE TO PLAY AGAIN';
+    }
+  }
+}
+
+// Classic scoring
+const SCORE = { LARGE: 20, MEDIUM: 50, SMALL: 100, UFO_LARGE: 200, UFO_SMALL: 1000 };
+
+// Physics constants (close to original feel)
+const SHIP_RADIUS = 7;
+const SHIP_THRUST = 0.12;
+const SHIP_ROT_SPEED = 0.085;
+const SHIP_DRAG = 0.995;           // very slight drag (original had almost none)
+const BULLET_SPEED = 6.5;
+const BULLET_LIFE = 42;            // frames
+const MAX_BULLETS = 4;
+const ASTEROID_SPEED_BASE = 0.9;
+const UFO_SPEED_LARGE = 1.4;
+const UFO_SPEED_SMALL = 2.6;
+const UFO_SHOOT_INTERVAL_LARGE = 68;
+const UFO_SHOOT_INTERVAL_SMALL = 38;
+
+// Hyperspace risk
+const HYPERSPACE_RISK = 0.28;      // ~28% chance of death on re-entry
+
+// Level progression
+const START_ASTEROIDS = 4;
+const ASTEROIDS_PER_LEVEL = 1;
+
+// Sound system using Web Audio API (no external files)
+let audioCtx;
+let masterGain;
+let beatInterval = 820;
+let beatTimer = 0;
+let beatHigh = false;
+let thrustOsc = null;
+let thrustGain = null;
+let thrustFilter = null;
+let ufoOsc = null;
+let ufoGain = null;
+let ufoFilter = null;
+let ufoType = 'none'; // 'large' | 'small' | 'none'
+
+function initAudio() {
+  try {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    masterGain = audioCtx.createGain();
+    masterGain.gain.value = 0.9;
+    masterGain.connect(audioCtx.destination);
+  } catch (e) {
+    audioCtx = null;
+  }
+}
+
+function resumeAudio() {
+  if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+}
+
+function playLaser() {
+  if (!audioCtx) return;
+  const o = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  const f = audioCtx.createBiquadFilter();
+  o.type = 'square';
+  o.frequency.value = 1240;
+  f.type = 'lowpass';
+  f.frequency.value = 2100;
+  g.gain.value = 0.22;
+  o.connect(f);
+  f.connect(g);
+  g.connect(masterGain);
+  o.start();
+  g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.09);
+  o.stop(audioCtx.currentTime + 0.11);
+}
+
+function playThrust(on) {
+  if (!audioCtx) return;
+  if (on) {
+    if (thrustOsc) return; // already playing
+    thrustOsc = audioCtx.createOscillator();
+    thrustFilter = audioCtx.createBiquadFilter();
+    thrustGain = audioCtx.createGain();
+    thrustOsc.type = 'sawtooth';
+    thrustOsc.frequency.value = 52;
+    thrustFilter.type = 'lowpass';
+    thrustFilter.frequency.value = 180;
+    thrustGain.gain.value = 0.0;
+    thrustOsc.connect(thrustFilter);
+    thrustFilter.connect(thrustGain);
+    thrustGain.connect(masterGain);
+    thrustOsc.start();
+  } else {
+    if (!thrustOsc) return;
+    thrustGain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.08);
+    setTimeout(() => {
+      if (thrustOsc) { thrustOsc.stop(); thrustOsc = null; thrustGain = null; thrustFilter = null; }
+    }, 120);
+  }
+}
+
+function setThrustVolume(vol) {
+  if (thrustGain) thrustGain.gain.value = Math.max(0, Math.min(0.14, vol));
+}
+
+function playExplosion(size) {
+  if (!audioCtx) return;
+  const dur = size === 'small' ? 0.42 : size === 'medium' ? 0.68 : 0.95;
+  const bufSize = Math.floor(audioCtx.sampleRate * dur);
+  const buffer = audioCtx.createBuffer(1, bufSize, audioCtx.sampleRate);
+  const data = buffer.getChannelData(0);
+  let last = 0;
+  for (let i = 0; i < bufSize; i++) {
+    const t = i / bufSize;
+    const white = Math.random() * 2 - 1;
+    last = (last + 0.035 * white) / 1.035; // brownian component
+    const n = (0.65 * white + 0.35 * last) * (1 - t * 0.9);
+    data[i] = n * (size === 'large' ? 1.15 : size === 'medium' ? 0.95 : 0.72);
+  }
+  const src = audioCtx.createBufferSource();
+  src.buffer = buffer;
+  const bp = audioCtx.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.value = size === 'large' ? 185 : size === 'medium' ? 260 : 340;
+  bp.Q.value = 0.7;
+  const lp = audioCtx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.value = size === 'large' ? 2100 : 1650;
+  const g = audioCtx.createGain();
+  g.gain.value = size === 'large' ? 0.95 : size === 'medium' ? 0.82 : 0.68;
+  src.connect(bp);
+  bp.connect(lp);
+  lp.connect(g);
+  g.connect(masterGain);
+  src.start();
+}
+
+function playUfoShoot(isSmall) {
+  if (!audioCtx) return;
+  const o = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  o.type = 'square';
+  o.frequency.value = isSmall ? 760 : 480;
+  g.gain.value = isSmall ? 0.18 : 0.15;
+  o.connect(g);
+  g.connect(masterGain);
+  o.start();
+  g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + (isSmall ? 0.07 : 0.11));
+  o.stop(audioCtx.currentTime + (isSmall ? 0.09 : 0.13));
+}
+
+function playHyperspace() {
+  if (!audioCtx) return;
+  const o = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  const f = audioCtx.createBiquadFilter();
+  o.type = 'sawtooth';
+  o.frequency.value = 210;
+  f.type = 'lowpass';
+  f.frequency.value = 620;
+  g.gain.value = 0.3;
+  o.connect(f);
+  f.connect(g);
+  g.connect(masterGain);
+  o.start();
+  f.frequency.exponentialRampToValueAtTime(80, audioCtx.currentTime + 0.6);
+  g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.65);
+  o.stop(audioCtx.currentTime + 0.7);
+}
+
+function playExtraLife() {
+  if (!audioCtx) return;
+  const notes = [523, 659, 784, 1046];
+  notes.forEach((f, i) => {
+    setTimeout(() => {
+      if (!audioCtx) return;
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.type = 'sine';
+      o.frequency.value = f;
+      g.gain.value = 0.18;
+      o.connect(g);
+      g.connect(masterGain);
+      o.start();
+      g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.32);
+      o.stop(audioCtx.currentTime + 0.35);
+    }, i * 78);
+  });
+}
+
+// Classic two-tone heartbeat (minor-second interval, speeds up as asteroids cleared)
+function updateHeartbeat(asteroidCount) {
+  if (!audioCtx) return;
+  beatTimer--;
+  if (beatTimer <= 0) {
+    const base = 820;
+    const speed = Math.max(0.22, Math.min(0.96, asteroidCount / 22));
+    beatInterval = Math.floor(base * speed);
+    const freq = beatHigh ? 138 : 131;
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    const f = audioCtx.createBiquadFilter();
+    o.type = 'square';
+    o.frequency.value = freq;
+    f.type = 'lowpass';
+    f.frequency.value = 280;
+    g.gain.value = 0.28;
+    o.connect(f);
+    f.connect(g);
+    g.connect(masterGain);
+    o.start();
+    g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.055);
+    o.stop(audioCtx.currentTime + 0.07);
+    beatHigh = !beatHigh;
+    beatTimer = beatInterval;
+  }
+}
+
+function startUfoSound(isSmall) {
+  if (!audioCtx) return;
+  stopUfoSound();
+  ufoType = isSmall ? 'small' : 'large';
+  ufoOsc = audioCtx.createOscillator();
+  ufoFilter = audioCtx.createBiquadFilter();
+  ufoGain = audioCtx.createGain();
+  ufoOsc.type = 'square';
+  ufoOsc.frequency.value = isSmall ? 620 : 310;
+  ufoFilter.type = 'lowpass';
+  ufoFilter.frequency.value = isSmall ? 1250 : 580;
+  ufoGain.gain.value = isSmall ? 0.065 : 0.09;
+  ufoOsc.connect(ufoFilter);
+  ufoFilter.connect(ufoGain);
+  ufoGain.connect(masterGain);
+  ufoOsc.start();
+}
+
+function stopUfoSound() {
+  if (ufoOsc) {
+    ufoOsc.stop();
+    ufoOsc = null;
+    ufoGain = null;
+    ufoFilter = null;
+  }
+  ufoType = 'none';
+}
+
+function setUfoVolume(vol) {
+  if (ufoGain) ufoGain.gain.value = (ufoType === 'small' ? 0.065 : 0.09) * vol;
+}
+
+// ==================== GAME STATE ====================
+let ship = { x: CENTER_X, y: CENTER_Y, vx: 0, vy: 0, angle: -Math.PI / 2, thrusting: false };
+let asteroids = [];
+let bullets = [];
+let particles = [];
+let ufos = [];
+let ufoBullets = [];
+let score = 0;
+let lives = 3;
+let level = 1;
+let gameOver = false;
+let paused = false;
+let respawnTimer = 0;
+let invulnerable = 0;
+let keys = {};
+let highScore = parseInt(localStorage.getItem('asteroids_high') || '0');
+
+function resetShip() {
+  ship.x = CENTER_X;
+  ship.y = CENTER_Y;
+  ship.vx = 0;
+  ship.vy = 0;
+  ship.angle = -Math.PI / 2;
+  ship.thrusting = false;
+}
+
+function createAsteroid(x, y, radius, speedMult = 1) {
+  const verts = [];
+  const n = 9 + Math.floor(Math.random() * 4);
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    const r = radius * (0.72 + Math.random() * 0.56);
+    verts.push({ x: Math.cos(a) * r, y: Math.sin(a) * r });
+  }
+  return {
+    x, y,
+    vx: (Math.random() - 0.5) * ASTEROID_SPEED_BASE * 2 * speedMult,
+    vy: (Math.random() - 0.5) * ASTEROID_SPEED_BASE * 2 * speedMult,
+    angle: Math.random() * Math.PI * 2,
+    rot: (Math.random() - 0.5) * 0.07,
+    radius,
+    verts
+  };
+}
+
+function spawnWave() {
+  asteroids = [];
+  const count = START_ASTEROIDS + (level - 1) * ASTEROIDS_PER_LEVEL;
+  const speedMult = 1 + Math.min(1.8, (level - 1) * 0.11);
+  for (let i = 0; i < count; i++) {
+    let ax, ay;
+    do {
+      ax = Math.random() * W;
+      ay = Math.random() * H;
+    } while (Math.hypot(ax - CENTER_X, ay - CENTER_Y) < 110);
+    const size = (i % 3 === 0) ? 38 : (i % 2 === 0 ? 24 : 15);
+    asteroids.push(createAsteroid(ax, ay, size, speedMult));
+  }
+}
+
+function splitAsteroid(a) {
+  const newSize = a.radius > 30 ? 24 : 15;
+  const s = a.radius > 30 ? 1.35 : 1.65;
+  asteroids.push(createAsteroid(a.x + 4, a.y - 3, newSize, s));
+  asteroids.push(createAsteroid(a.x - 5, a.y + 2, newSize, s));
+}
+
+function fireBullet() {
+  if (bullets.length >= MAX_BULLETS) return;
+  const bx = ship.x + Math.cos(ship.angle) * 11;
+  const by = ship.y + Math.sin(ship.angle) * 11;
+  bullets.push({
+    x: bx, y: by,
+    vx: Math.cos(ship.angle) * BULLET_SPEED + ship.vx * 0.3,
+    vy: Math.sin(ship.angle) * BULLET_SPEED + ship.vy * 0.3,
+    life: BULLET_LIFE
+  });
+  playLaser();
+}
+
+function hyperspace() {
+  playHyperspace();
+  const oldX = ship.x, oldY = ship.y;
+  ship.x = 30 + Math.random() * (W - 60);
+  ship.y = 30 + Math.random() * (H - 60);
+  ship.vx = (Math.random() - 0.5) * 1.6;
+  ship.vy = (Math.random() - 0.5) * 1.6;
+  // risk of death on re-entry
+  if (Math.random() < HYPERSPACE_RISK) {
+    for (let a of asteroids) {
+      if (Math.hypot(a.x - ship.x, a.y - ship.y) < a.radius + 9) {
+        killShip();
+        return;
+      }
+    }
+  }
+}
+
+function killShip() {
+  if (invulnerable > 0) return;
+  gameOver = false;
+  lives--;
+  playExplosion('large');
+  // ship debris
+  for (let i = 0; i < 14; i++) {
+    particles.push({
+      x: ship.x, y: ship.y,
+      vx: (Math.random() - 0.5) * 4.2,
+      vy: (Math.random() - 0.5) * 4.2,
+      life: 26 + Math.random() * 18
+    });
+  }
+  resetShip();
+  if (lives <= 0) {
+    gameOver = true;
+    if (score > highScore) {
+      highScore = score;
+      localStorage.setItem('asteroids_high', highScore);
+    }
+  } else {
+    respawnTimer = 42;
+    invulnerable = 90;
+  }
+  stopUfoSound();
+}
+
+function spawnUfo() {
+  if (ufos.length > 0) return;
+  const fromLeft = Math.random() < 0.5;
+  const y = 60 + Math.random() * (H - 120);
+  const isSmall = level >= 4 && Math.random() < (0.55 + Math.min(0.35, (score - 8000) / 28000));
+  ufos.push({
+    x: fromLeft ? -18 : W + 18,
+    y,
+    vx: (fromLeft ? 1 : -1) * (isSmall ? UFO_SPEED_SMALL : UFO_SPEED_LARGE),
+    vy: (Math.random() - 0.5) * 0.6,
+    size: isSmall ? 'small' : 'large',
+    shoot: isSmall ? UFO_SHOOT_INTERVAL_SMALL : UFO_SHOOT_INTERVAL_LARGE,
+    wander: 0
+  });
+  startUfoSound(isSmall);
+}
+
+function fireUfoBullet(u) {
+  const isSmall = u.size === 'small';
+  let angle;
+  if (isSmall) {
+    // increasingly accurate with score
+    const acc = Math.min(0.94, 0.35 + (score / 42000));
+    const dx = ship.x - u.x;
+    const dy = ship.y - u.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    const ideal = Math.atan2(dy, dx);
+    angle = ideal + (Math.random() - 0.5) * (1 - acc) * 1.3;
+  } else {
+    angle = Math.atan2(ship.y - u.y, ship.x - u.x) + (Math.random() - 0.5) * 1.1;
+  }
+  const spd = isSmall ? 4.8 : 3.6;
+  ufoBullets.push({
+    x: u.x, y: u.y,
+    vx: Math.cos(angle) * spd,
+    vy: Math.sin(angle) * spd,
+    life: 68
+  });
+  playUfoShoot(isSmall);
+}
+
+function wrap(obj) {
+  if (obj.x < 0) obj.x += W;
+  if (obj.x > W) obj.x -= W;
+  if (obj.y < 0) obj.y += H;
+  if (obj.y > H) obj.y -= H;
+}
+
+// ==================== UPDATE ====================
+function update() {
+  if (paused || gameOver) return;
+
+  // Input (keyboard + mobile touch)
+  const left  = keys['ArrowLeft'] || keys['a'] || keys['A'] || keys['KeyA'] || touchInput.left;
+  const right = keys['ArrowRight'] || keys['d'] || keys['D'] || keys['KeyD'] || touchInput.right;
+  const thrust = keys['ArrowUp'] || keys['w'] || keys['W'] || keys['KeyW'] || touchInput.thrust;
+  const fire = keys[' '] || touchInput.fire;
+  const hyper = keys['h'] || keys['H'] || touchInput.hyper;
+
+  if (left) ship.angle -= SHIP_ROT_SPEED;
+  if (right) ship.angle += SHIP_ROT_SPEED;
+
+  ship.thrusting = thrust;
+  if (thrust) {
+    ship.vx += Math.cos(ship.angle) * SHIP_THRUST;
+    ship.vy += Math.sin(ship.angle) * SHIP_THRUST;
+    playThrust(true);
+    setThrustVolume(0.09 + Math.random() * 0.03);
+  } else {
+    playThrust(false);
+  }
+
+  // Fire (edge trigger + repeat support for touch hold)
+  const wantFire = fire;
+  if (wantFire) {
+    if (!keys._fireHeld) {
+      if (isMobile) {
+        if (touchInput._fireCooldown <= 0) {
+          fireBullet();
+          touchInput._fireCooldown = 11; // ~11 frames between shots on hold
+        }
+      } else {
+        fireBullet();
+      }
+      keys._fireHeld = true;
+    }
+  } else {
+    keys._fireHeld = false;
+  }
+  if (isMobile && touchInput._fireCooldown > 0) touchInput._fireCooldown--;
+
+  // Hyperspace (tap only – consume the flag)
+  if (hyper && !keys._hyperHeld) {
+    keys._hyperHeld = true;
+    if (!respawnTimer) hyperspace();
+  }
+  if (!hyper) keys._hyperHeld = false;
+  // Always clear mobile hyper after consuming (it's a tap, not a hold)
+  if (isMobile) touchInput.hyper = false;
+
+  // Ship physics
+  ship.x += ship.vx;
+  ship.y += ship.vy;
+  ship.vx *= SHIP_DRAG;
+  ship.vy *= SHIP_DRAG;
+  wrap(ship);
+
+  // Bullets
+  for (let i = bullets.length - 1; i >= 0; i--) {
+    const b = bullets[i];
+    b.x += b.vx;
+    b.y += b.vy;
+    b.life--;
+    wrap(b);
+    if (b.life <= 0) bullets.splice(i, 1);
+  }
+
+  // UFO bullets
+  for (let i = ufoBullets.length - 1; i >= 0; i--) {
+    const b = ufoBullets[i];
+    b.x += b.vx;
+    b.y += b.vy;
+    b.life--;
+    wrap(b);
+    if (b.life <= 0) ufoBullets.splice(i, 1);
+  }
+
+  // Asteroids
+  for (let a of asteroids) {
+    a.x += a.vx;
+    a.y += a.vy;
+    a.angle += a.rot;
+    wrap(a);
+  }
+
+  // UFOs
+  for (let i = ufos.length - 1; i >= 0; i--) {
+    const u = ufos[i];
+    u.x += u.vx;
+    u.y += u.vy;
+    u.wander = (u.wander || 0) + 0.03;
+    u.vy += Math.sin(u.wander) * 0.018;
+    u.shoot--;
+    if (u.shoot <= 0) {
+      fireUfoBullet(u);
+      u.shoot = (u.size === 'small' ? UFO_SHOOT_INTERVAL_SMALL : UFO_SHOOT_INTERVAL_LARGE);
+    }
+    wrap(u);
+    // exit screen
+    if (u.x < -30 || u.x > W + 30) {
+      ufos.splice(i, 1);
+      stopUfoSound();
+    }
+  }
+
+  // Particles
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx;
+    p.y += p.vy;
+    p.vx *= 0.985;
+    p.vy *= 0.985;
+    p.life--;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+
+  // Collisions: bullets vs asteroids
+  for (let bi = bullets.length - 1; bi >= 0; bi--) {
+    const b = bullets[bi];
+    for (let ai = asteroids.length - 1; ai >= 0; ai--) {
+      const a = asteroids[ai];
+      if (Math.hypot(b.x - a.x, b.y - a.y) < a.radius + 2) {
+        bullets.splice(bi, 1);
+        playExplosion(a.radius > 30 ? 'large' : a.radius > 18 ? 'medium' : 'small');
+        for (let k = 0; k < (a.radius > 25 ? 11 : 7); k++) {
+          particles.push({
+            x: a.x, y: a.y,
+            vx: (Math.random() - 0.5) * 3.6,
+            vy: (Math.random() - 0.5) * 3.6,
+            life: 14 + Math.random() * 16
+          });
+        }
+        const pts = a.radius > 30 ? SCORE.LARGE : a.radius > 18 ? SCORE.MEDIUM : SCORE.SMALL;
+        score += pts;
+        if (a.radius > 15) {
+          splitAsteroid(a);
+        }
+        asteroids.splice(ai, 1);
+        break;
+      }
+    }
+  }
+
+  // Collisions: bullets vs UFOs
+  for (let bi = bullets.length - 1; bi >= 0; bi--) {
+    const b = bullets[bi];
+    for (let ui = ufos.length - 1; ui >= 0; ui--) {
+      const u = ufos[ui];
+      if (Math.hypot(b.x - u.x, b.y - u.y) < (u.size === 'small' ? 9 : 13)) {
+        bullets.splice(bi, 1);
+        const pts = u.size === 'small' ? SCORE.UFO_SMALL : SCORE.UFO_LARGE;
+        score += pts;
+        playExplosion(u.size === 'small' ? 'medium' : 'large');
+        for (let k = 0; k < 16; k++) {
+          particles.push({
+            x: u.x, y: u.y,
+            vx: (Math.random() - 0.5) * 3.8,
+            vy: (Math.random() - 0.5) * 3.8,
+            life: 18 + Math.random() * 14
+          });
+        }
+        ufos.splice(ui, 1);
+        stopUfoSound();
+        break;
+      }
+    }
+  }
+
+  // UFO bullets vs ship
+  if (invulnerable <= 0 && !respawnTimer) {
+    for (let i = ufoBullets.length - 1; i >= 0; i--) {
+      const b = ufoBullets[i];
+      if (Math.hypot(b.x - ship.x, b.y - ship.y) < SHIP_RADIUS + 1) {
+        ufoBullets.splice(i, 1);
+        killShip();
+        break;
+      }
+    }
+  }
+
+  // Asteroids vs ship
+  if (invulnerable <= 0 && !respawnTimer) {
+    for (let ai = asteroids.length - 1; ai >= 0; ai--) {
+      const a = asteroids[ai];
+      if (Math.hypot(a.x - ship.x, a.y - ship.y) < a.radius + SHIP_RADIUS - 1) {
+        killShip();
+        break;
+      }
+    }
+  }
+
+  // UFOs vs ship
+  if (invulnerable <= 0 && !respawnTimer) {
+    for (let ui = ufos.length - 1; ui >= 0; ui--) {
+      const u = ufos[ui];
+      const r = u.size === 'small' ? 10 : 14;
+      if (Math.hypot(u.x - ship.x, u.y - ship.y) < r + SHIP_RADIUS) {
+        playExplosion('large');
+        ufos.splice(ui, 1);
+        stopUfoSound();
+        killShip();
+        break;
+      }
+    }
+  }
+
+  // Asteroids vs UFOs
+  for (let ui = ufos.length - 1; ui >= 0; ui--) {
+    const u = ufos[ui];
+    for (let ai = asteroids.length - 1; ai >= 0; ai--) {
+      const a = asteroids[ai];
+      const r = u.size === 'small' ? 10 : 14;
+      if (Math.hypot(u.x - a.x, u.y - a.y) < a.radius + r) {
+        playExplosion(a.radius > 25 ? 'large' : 'medium');
+        for (let k = 0; k < 9; k++) {
+          particles.push({ x: u.x, y: u.y, vx: (Math.random() - 0.5) * 2.8, vy: (Math.random() - 0.5) * 2.8, life: 16 });
+        }
+        ufos.splice(ui, 1);
+        stopUfoSound();
+        if (a.radius > 15) splitAsteroid(a);
+        asteroids.splice(ai, 1);
+        break;
+      }
+    }
+  }
+
+  // Respawn
+  if (respawnTimer > 0) {
+    respawnTimer--;
+    if (respawnTimer === 0) resetShip();
+  }
+  if (invulnerable > 0) invulnerable--;
+
+  // UFO spawning
+  if (ufos.length === 0 && asteroids.length > 0 && Math.random() < (0.012 + Math.min(0.018, level * 0.0015))) {
+    spawnUfo();
+  }
+
+  // Level clear
+  if (asteroids.length === 0 && ufos.length === 0) {
+    level++;
+    spawnWave();
+    if (level % 3 === 0 && lives < 5) {
+      lives++;
+      playExtraLife();
+    }
+  }
+
+  // Extra life
+  if (score >= 10000 && score % 10000 < 50 && lives < 5) {
+    lives++;
+    playExtraLife();
+  }
+
+  // Heartbeat
+  updateHeartbeat(asteroids.length);
+
+  // UFO volume wobble
+  if (ufoGain) {
+    const v = 0.82 + Math.sin(Date.now() / 280) * 0.18;
+    setUfoVolume(v);
+  }
+
+  // Update HUD
+  document.getElementById('scorehud').textContent = String(score).padStart(6, '0');
+  const livesEl = document.getElementById('liveshud');
+  livesEl.innerHTML = '🚀'.repeat(Math.max(0, lives));
+}
+
+// ==================== DRAW ====================
+function drawVectorText(text, x, y, size = 18, color = '#fff') {
+  ctx.fillStyle = color;
+  ctx.font = `${size}px "Courier New", monospace`;
+  ctx.textAlign = 'left';
+  ctx.fillText(text, x, y);
+}
+
+function draw() {
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Apply view transform so the logical 800x600 world is scaled/centered on mobile
+  ctx.save();
+  ctx.translate(viewOffsetX, viewOffsetY);
+  ctx.scale(viewScale, viewScale);
+
+  // Very subtle scanlines for CRT flavor (drawn inside logical space)
+  ctx.strokeStyle = 'rgba(255,255,255,0.035)';
+  ctx.lineWidth = 1;
+  for (let y = 0; y < H; y += 3) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(W, y);
+    ctx.stroke();
+  }
+
+  // Stars (very faint)
+  ctx.fillStyle = 'rgba(255,255,255,0.45)';
+  for (let i = 0; i < 58; i++) {
+    const sx = (i * 37 + 11) % W;
+    const sy = (i * 23 + 7) % H;
+    ctx.fillRect(sx, sy, 1, 1);
+  }
+
+  // Asteroids (classic vector polygons)
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 1.6;
+  ctx.lineJoin = 'round';
+  for (const a of asteroids) {
+    ctx.save();
+    ctx.translate(a.x, a.y);
+    ctx.rotate(a.angle);
+    ctx.beginPath();
+    ctx.moveTo(a.verts[0].x, a.verts[0].y);
+    for (let i = 1; i < a.verts.length; i++) {
+      ctx.lineTo(a.verts[i].x, a.verts[i].y);
+    }
+    ctx.closePath();
+    ctx.stroke();
+    // faint inner glow for depth
+    ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+    ctx.lineWidth = 0.6;
+    ctx.stroke();
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = '#fff';
+    ctx.restore();
+  }
+
+  // Bullets
+  ctx.fillStyle = '#fff';
+  for (const b of bullets) {
+    ctx.fillRect(b.x - 1, b.y - 1, 2.4, 2.4);
+  }
+  for (const b of ufoBullets) {
+    ctx.fillRect(b.x - 1, b.y - 1, 2.4, 2.4);
+  }
+
+  // UFOs (classic saucer)
+  for (const u of ufos) {
+    const isSmall = u.size === 'small';
+    const w = isSmall ? 18 : 26;
+    const h = isSmall ? 7 : 9;
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 1.5;
+    ctx.save();
+    ctx.translate(u.x, u.y);
+    // body ellipse
+    ctx.beginPath();
+    ctx.ellipse(0, 0, w, h, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    // dome
+    ctx.beginPath();
+    ctx.arc(0, -h * 0.45, w * 0.52, Math.PI * 0.15, Math.PI * 0.85);
+    ctx.stroke();
+    // base line
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.72, h * 0.15);
+    ctx.lineTo(w * 0.72, h * 0.15);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Ship (classic triangle + exhaust)
+  if (!gameOver && (!respawnTimer || Math.floor(Date.now() / 90) % 2 === 0)) {
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 1.8;
+    ctx.save();
+    ctx.translate(ship.x, ship.y);
+    ctx.rotate(ship.angle);
+    // ship
+    ctx.beginPath();
+    ctx.moveTo(11, 0);
+    ctx.lineTo(-7, -6.5);
+    ctx.lineTo(-4, 0);
+    ctx.lineTo(-7, 6.5);
+    ctx.closePath();
+    ctx.stroke();
+    // exhaust flame when thrusting
+    if (ship.thrusting) {
+      ctx.strokeStyle = '#ddd';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(-4, -2.2);
+      ctx.lineTo(-13 - Math.random() * 4, 0);
+      ctx.lineTo(-4, 2.2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Particles
+  ctx.fillStyle = '#fff';
+  for (const p of particles) {
+    const alpha = Math.min(1, p.life / 18);
+    ctx.globalAlpha = alpha;
+    ctx.fillRect(p.x, p.y, 1.6, 1.6);
+  }
+  ctx.globalAlpha = 1;
+
+  // HUD (drawn inside logical view on all platforms)
+  const scoreEl = document.getElementById('scorehud');
+  scoreEl.textContent = String(score).padStart(6, '0');
+
+  // Show high score on title / game over
+  const hsEl = document.getElementById('highscore');
+  if (hsEl) hsEl.textContent = String(highScore).padStart(6, '0');
+
+  // Level indicator (subtle)
+  if (!gameOver && !paused) {
+    ctx.fillStyle = 'rgba(255,255,255,0.35)';
+    ctx.font = '13px "Courier New"';
+    ctx.fillText('WAVE ' + level, W - 78, 24);
+  }
+
+  // Close the view transform (everything above was drawn in logical 800x600 space)
+  ctx.restore();
+
+  // On-screen mobile controls (drawn in native screen pixels — big and crisp)
+  // Only draw the big touch zones while actively playing (not on title or game-over screens)
+  const titleVisible = document.getElementById('title').style.display !== 'none';
+  if (isMobile && !titleVisible && !gameOver) {
+    drawMobileControls();
+  }
+}
+
+// ==================== ON-SCREEN MOBILE CONTROLS ====================
+function drawMobileControls() {
+  const vw = canvas.width;
+  const vh = canvas.height;
+  const ctx2 = ctx; // alias for clarity
+
+  // Helper to draw a semi-transparent rounded rect zone
+  function zone(x, y, w, h, label, alpha = 0.18) {
+    ctx2.strokeStyle = `rgba(255,255,255,${alpha + 0.25})`;
+    ctx2.fillStyle = `rgba(255,255,255,${alpha})`;
+    ctx2.lineWidth = 2;
+    ctx2.beginPath();
+    ctx2.roundRect(x, y, w, h, 12);
+    ctx2.fill();
+    ctx2.stroke();
+    if (label) {
+      ctx2.fillStyle = 'rgba(255,255,255,0.75)';
+      ctx2.font = '600 15px "Courier New"';
+      ctx2.textAlign = 'center';
+      ctx2.fillText(label, x + w / 2, y + h / 2 + 5);
+    }
+  }
+
+  // LEFT ROTATE ZONE
+  ctx2.save();
+  zone(0, 0, vw * 0.18, vh, '◀', 0.12);
+
+  // RIGHT ROTATE ZONE
+  zone(vw * 0.82, 0, vw * 0.18, vh, '▶', 0.12);
+
+  // THRUST STRIP (bottom center)
+  const thrustH = Math.max(72, vh * 0.17);
+  zone(vw * 0.20, vh - thrustH - 4, vw * 0.58, thrustH, '▲ THRUST', 0.14);
+
+  // LARGE FIRE BUTTON (bottom right)
+  const fireR = Math.min(vw, vh) * 0.115;
+  const fireX = vw * 0.88;
+  const fireY = vh * 0.86;
+  ctx2.strokeStyle = 'rgba(255,255,255,0.55)';
+  ctx2.fillStyle = 'rgba(255,80,80,0.22)';
+  ctx2.lineWidth = 3.5;
+  ctx2.beginPath();
+  ctx2.arc(fireX, fireY, fireR, 0, Math.PI * 2);
+  ctx2.fill();
+  ctx2.stroke();
+  ctx2.fillStyle = 'rgba(255,255,255,0.85)';
+  ctx2.font = '700 15px "Courier New"';
+  ctx2.textAlign = 'center';
+  ctx2.fillText('FIRE', fireX, fireY + 5);
+
+  // HYPERSPACE (small top-right pill)
+  const hypW = Math.min(110, vw * 0.22);
+  const hypH = 42;
+  ctx2.strokeStyle = 'rgba(140,220,255,0.6)';
+  ctx2.fillStyle = 'rgba(100,200,255,0.15)';
+  ctx2.lineWidth = 2;
+  ctx2.beginPath();
+  ctx2.roundRect(vw - hypW - 14, 14, hypW, hypH, 999);
+  ctx2.fill();
+  ctx2.stroke();
+  ctx2.fillStyle = 'rgba(200,235,255,0.9)';
+  ctx2.font = '600 13px "Courier New"';
+  ctx2.textAlign = 'center';
+  ctx2.fillText('HYPER', vw - hypW / 2 - 14, 14 + hypH / 2 + 4);
+
+  // Subtle "PAUSE" target at very top center
+  ctx2.fillStyle = 'rgba(255,255,255,0.25)';
+  ctx2.font = '11px "Courier New"';
+  ctx2.textAlign = 'center';
+  ctx2.fillText('PAUSE', vw / 2, 18);
+
+  ctx2.restore();
+}
+
+// ==================== MAIN LOOP ====================
+function loop() {
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+// ==================== INPUT ====================
+window.addEventListener('keydown', e => {
+  keys[e.key] = true;
+  if (e.key === ' ') e.preventDefault();
+  if (e.key.toLowerCase() === 'p') {
+    if (!gameOver) paused = !paused;
+  }
+  if ((e.key === ' ' || e.key.toLowerCase() === 's') && (document.getElementById('title').style.display !== 'none' || gameOver)) {
+    startGame();
+  }
+});
+
+window.addEventListener('keyup', e => {
+  keys[e.key] = false;
+});
+
+canvas.addEventListener('click', () => {
+  if (document.getElementById('title').style.display !== 'none' || gameOver) {
+    startGame();
+  } else if (!paused) {
+    // click to fire for convenience
+    if (!respawnTimer) fireBullet();
+  }
+});
+
+// ==================== GAME START / RESET ====================
+function startGame() {
+  document.getElementById('title').style.display = 'none';
+  document.getElementById('gameover').style.display = 'none';
+  document.getElementById('paused').style.display = 'none';
+  document.getElementById('scorehud').style.display = 'block';
+  document.getElementById('liveshud').style.display = 'block';
+
+  resumeAudio();
+  initAudioIfNeeded();
+
+  score = 0;
+  lives = 3;
+  level = 1;
+  gameOver = false;
+  paused = false;
+  bullets = [];
+  ufoBullets = [];
+  particles = [];
+  ufos = [];
+  stopUfoSound();
+  resetShip();
+  spawnWave();
+  beatTimer = 40;
+  invulnerable = 120;
+}
+
+function initAudioIfNeeded() {
+  if (!audioCtx) initAudio();
+}
+
+function showGameOver() {
+  document.getElementById('gameover').style.display = 'block';
+  document.getElementById('scorehud').style.display = 'none';
+  document.getElementById('liveshud').style.display = 'none';
+}
+
+// Patch the main loop to handle game over / pause overlays
+const _origLoop = loop;
+function patchedLoop() {
+  if (gameOver) {
+    document.getElementById('paused').style.display = 'none';
+    showGameOver();
+    draw(); // keep final frame visible
+    requestAnimationFrame(patchedLoop);
+    return;
+  }
+  if (paused) {
+    document.getElementById('paused').style.display = 'block';
+    draw();
+    requestAnimationFrame(patchedLoop);
+    return;
+  }
+  document.getElementById('paused').style.display = 'none';
+  _origLoop();
+}
+
+// Start
+document.getElementById('scorehud').style.display = 'none';
+document.getElementById('liveshud').style.display = 'none';
+
+initAudioIfNeeded();
+
+// ==================== MOBILE INITIALIZATION ====================
+resizeCanvas();
+// initMobileControls() is now called from inside resizeCanvas when needed (prevents duplicate listeners)
+
+// Initial title state
+setTimeout(() => {
+  // Show initial high score on title
+  const hs = document.getElementById('highscore');
+  if (hs) hs.textContent = String(highScore).padStart(6, '0');
+}, 40);
+
+// Boot the game
+requestAnimationFrame(patchedLoop);
+</script>
+</body>
+</html>
